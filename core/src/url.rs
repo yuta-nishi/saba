@@ -1,120 +1,132 @@
-use alloc::string::String;
-use alloc::string::ToString;
-use alloc::vec::Vec;
+use alloc::string::{String, ToString};
+use core::fmt;
+use core::str::FromStr;
 
-#[derive(Debug, Clone, PartialEq)]
+/// The scheme of a URL.
+///
+/// Only HTTP is supported for now. Adding HTTPS here (with its own default
+/// port) is all the parser needs to accept it later.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scheme {
+    Http,
+}
+
+impl Scheme {
+    fn parse(s: &str) -> Option<Self> {
+        if s.eq_ignore_ascii_case("http") {
+            Some(Self::Http)
+        } else {
+            None
+        }
+    }
+
+    pub fn default_port(self) -> u16 {
+        match self {
+            Self::Http => 80,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Http => "http",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UrlError {
+    MissingScheme,
+    UnsupportedScheme(String),
+    MissingHost,
+    InvalidPort(String),
+}
+
+impl fmt::Display for UrlError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::MissingScheme => write!(f, "the URL has no scheme"),
+            Self::UnsupportedScheme(scheme) => write!(f, "unsupported scheme: {scheme}"),
+            Self::MissingHost => write!(f, "the URL has no host"),
+            Self::InvalidPort(port) => write!(f, "invalid port: {port}"),
+        }
+    }
+}
+
+/// A parsed absolute HTTP URL.
+///
+/// `path` always starts with `/` and `query` never contains the leading `?`.
+/// Fragments are dropped because they are not sent to the server.
+/// IPv6 literals are not supported.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Url {
-    url: String,
+    scheme: Scheme,
     host: String,
-    port: String,
+    port: u16,
     path: String,
-    searchpart: String,
+    query: String,
 }
 
 impl Url {
-    pub fn new(url: String) -> Self {
-        Self {
-            url,
-            host: "".to_string(),
-            port: "".to_string(),
-            path: "".to_string(),
-            searchpart: "".to_string(),
-        }
-    }
+    pub fn parse(url: &str) -> Result<Self, UrlError> {
+        let (scheme, rest) = url.split_once("://").ok_or(UrlError::MissingScheme)?;
+        let scheme =
+            Scheme::parse(scheme).ok_or_else(|| UrlError::UnsupportedScheme(scheme.to_string()))?;
 
-    pub fn host(&self) -> String {
-        self.host.clone()
-    }
+        let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        let (authority, rest) = rest.split_at(authority_end);
+        let rest = rest.split('#').next().unwrap_or_default();
 
-    pub fn port(&self) -> String {
-        self.port.clone()
-    }
-
-    pub fn path(&self) -> String {
-        self.path.clone()
-    }
-
-    pub fn searchpart(&self) -> String {
-        self.searchpart.clone()
-    }
-
-    fn is_http(&self) -> bool {
-        self.url.contains("http://")
-    }
-
-    fn extract_host(&self) -> String {
-        let url_parts: Vec<&str> = self
-            .url
-            .trim_start_matches("http://")
-            .splitn(2, '/')
-            .collect();
-
-        if let Some(index) = url_parts[0].find(':') {
-            url_parts[0][..index].to_string()
-        } else {
-            url_parts[0].to_string()
-        }
-    }
-
-    fn extract_path(&self) -> String {
-        let url_parts: Vec<&str> = self
-            .url
-            .trim_start_matches("http://")
-            .splitn(2, '/')
-            .collect();
-
-        if url_parts.len() < 2 {
-            return "".to_string();
+        let (host, port) = match authority.rsplit_once(':') {
+            Some((host, port)) => {
+                let port = port
+                    .parse::<u16>()
+                    .map_err(|_| UrlError::InvalidPort(port.to_string()))?;
+                (host, port)
+            }
+            None => (authority, scheme.default_port()),
+        };
+        if host.is_empty() {
+            return Err(UrlError::MissingHost);
         }
 
-        let path_and_searchpart: Vec<&str> = url_parts[1].splitn(2, '?').collect();
-        path_and_searchpart[0].to_string()
+        let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
+        let path = if path.is_empty() { "/" } else { path };
+
+        Ok(Self {
+            scheme,
+            host: host.to_string(),
+            port,
+            path: path.to_string(),
+            query: query.to_string(),
+        })
     }
 
-    fn extract_port(&self) -> String {
-        let url_parts: Vec<&str> = self
-            .url
-            .trim_start_matches("http://")
-            .splitn(2, '/')
-            .collect();
-
-        if let Some(index) = url_parts[0].find(':') {
-            url_parts[0][index + 1..].to_string()
-        } else {
-            "80".to_string()
-        }
+    pub fn scheme(&self) -> Scheme {
+        self.scheme
     }
 
-    fn extract_searchpart(&self) -> String {
-        let url_parts: Vec<&str> = self
-            .url
-            .trim_start_matches("http://")
-            .splitn(2, '/')
-            .collect();
-
-        if url_parts.len() < 2 {
-            return "".to_string();
-        }
-
-        let path_and_searchpart: Vec<&str> = url_parts[1].splitn(2, '?').collect();
-        if path_and_searchpart.len() < 2 {
-            "".to_string()
-        } else {
-            path_and_searchpart[1].to_string()
-        }
+    pub fn host(&self) -> &str {
+        &self.host
     }
 
-    pub fn parse(&mut self) -> Result<Self, String> {
-        if !self.is_http() {
-            return Err("Only HTTP scheme is supported.".to_string());
-        }
+    pub fn port(&self) -> u16 {
+        self.port
+    }
 
-        self.host = self.extract_host();
-        self.port = self.extract_port();
-        self.path = self.extract_path();
-        self.searchpart = self.extract_searchpart();
+    pub fn path(&self) -> &str {
+        &self.path
+    }
 
-        Ok(self.clone())
+    pub fn query(&self) -> &str {
+        &self.query
+    }
+}
+
+impl FromStr for Url {
+    type Err = UrlError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::parse(s)
     }
 }
 
@@ -122,82 +134,100 @@ impl Url {
 mod tests {
     use super::*;
 
-    #[test]
-    fn test_url_host() {
-        let url = "http://example.com".to_string();
-        let expected = Ok(Url {
-            url: url.clone(),
-            host: "example.com".to_string(),
-            port: "80".to_string(),
-            path: "".to_string(),
-            searchpart: "".to_string(),
-        });
-        assert_eq!(expected, Url::new(url).parse());
+    fn url(s: &str) -> Url {
+        Url::parse(s).expect("failed to parse url")
     }
 
     #[test]
-    fn test_url_host_port() {
-        let url = "http://example.com:8888".to_string();
-        let expected = Ok(Url {
-            url: url.clone(),
-            host: "example.com".to_string(),
-            port: "8888".to_string(),
-            path: "".to_string(),
-            searchpart: "".to_string(),
-        });
-        assert_eq!(expected, Url::new(url).parse());
+    fn host_only() {
+        let url = url("http://example.com");
+        assert_eq!(url.scheme(), Scheme::Http);
+        assert_eq!(url.host(), "example.com");
+        assert_eq!(url.port(), 80);
+        assert_eq!(url.path(), "/");
+        assert_eq!(url.query(), "");
     }
 
     #[test]
-    fn test_url_host_port_path() {
-        let url = "http://example.com:8888/index.html".to_string();
-        let expected = Ok(Url {
-            url: url.clone(),
-            host: "example.com".to_string(),
-            port: "8888".to_string(),
-            path: "index.html".to_string(),
-            searchpart: "".to_string(),
-        });
-        assert_eq!(expected, Url::new(url).parse());
+    fn trailing_slash_is_the_root_path() {
+        assert_eq!(url("http://example.com/").path(), "/");
     }
 
     #[test]
-    fn test_url_host_path() {
-        let url = "http://example.com/index.html".to_string();
-        let expected = Ok(Url {
-            url: url.clone(),
-            host: "example.com".to_string(),
-            port: "80".to_string(),
-            path: "index.html".to_string(),
-            searchpart: "".to_string(),
-        });
-        assert_eq!(expected, Url::new(url).parse());
+    fn host_and_port() {
+        let url = url("http://example.com:8888");
+        assert_eq!(url.host(), "example.com");
+        assert_eq!(url.port(), 8888);
+        assert_eq!(url.path(), "/");
     }
 
     #[test]
-    fn test_url_host_port_path_searchpart() {
-        let url = "http://example.com:8888/index.html?a=123&b=456".to_string();
-        let expected = Ok(Url {
-            url: url.clone(),
-            host: "example.com".to_string(),
-            port: "8888".to_string(),
-            path: "index.html".to_string(),
-            searchpart: "a=123&b=456".to_string(),
-        });
-        assert_eq!(expected, Url::new(url).parse());
+    fn host_port_path_and_query() {
+        let url = url("http://example.com:8888/index.html?a=123&b=456");
+        assert_eq!(url.host(), "example.com");
+        assert_eq!(url.port(), 8888);
+        assert_eq!(url.path(), "/index.html");
+        assert_eq!(url.query(), "a=123&b=456");
     }
 
     #[test]
-    fn test_no_scheme() {
-        let url = "example.com".to_string();
-        let expected = Err("Only HTTP scheme is supported.".to_string());
-        assert_eq!(expected, Url::new(url).parse());
+    fn query_without_path() {
+        let url = url("http://example.com?q=1");
+        assert_eq!(url.host(), "example.com");
+        assert_eq!(url.path(), "/");
+        assert_eq!(url.query(), "q=1");
     }
 
     #[test]
-    fn test_unsupported_scheme() {
-        let url = "https://example.com:8888/index.html".to_string();
-        let expected = Err("Only HTTP scheme is supported.".to_string());
-        assert_eq!(expected, Url::new(url).parse());
+    fn fragment_is_dropped() {
+        let url = url("http://example.com/index.html?q=1#section");
+        assert_eq!(url.path(), "/index.html");
+        assert_eq!(url.query(), "q=1");
+    }
+
+    #[test]
+    fn scheme_is_case_insensitive() {
+        assert_eq!(url("HTTP://example.com").scheme(), Scheme::Http);
+    }
+
+    #[test]
+    fn parse_through_from_str() {
+        let url: Url = "http://example.com/a".parse().expect("failed to parse");
+        assert_eq!(url.path(), "/a");
+    }
+
+    #[test]
+    fn missing_scheme() {
+        assert_eq!(Url::parse("example.com"), Err(UrlError::MissingScheme));
+    }
+
+    #[test]
+    fn unsupported_scheme() {
+        assert_eq!(
+            Url::parse("https://example.com"),
+            Err(UrlError::UnsupportedScheme("https".to_string()))
+        );
+    }
+
+    #[test]
+    fn missing_host() {
+        assert_eq!(Url::parse("http://"), Err(UrlError::MissingHost));
+        assert_eq!(Url::parse("http:///index.html"), Err(UrlError::MissingHost));
+    }
+
+    #[test]
+    fn invalid_port() {
+        assert_eq!(
+            Url::parse("http://example.com:abc"),
+            Err(UrlError::InvalidPort("abc".to_string()))
+        );
+        assert_eq!(
+            Url::parse("http://example.com:"),
+            Err(UrlError::InvalidPort("".to_string()))
+        );
+        assert_eq!(
+            Url::parse("http://example.com:65536"),
+            Err(UrlError::InvalidPort("65536".to_string()))
+        );
     }
 }
