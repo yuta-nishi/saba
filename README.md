@@ -30,7 +30,7 @@ Hostnames are not resolved yet, so pass an IP literal.
 
 ## Cross-compiling for Wasabi OS
 
-Wasabi runs static non-PIE ELF binaries built for the Linux ABI, so the target is `x86_64-unknown-linux-musl`. Linker settings live in `.cargo/config.toml`.
+Wasabi runs static PIE ELF binaries built for the Linux ABI, so the target is `x86_64-unknown-linux-musl`. Linker settings live in `.cargo/config.toml`.
 
 ```sh
 cargo build --release --target x86_64-unknown-linux-musl
