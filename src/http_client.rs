@@ -1,9 +1,13 @@
-use std::io::{Read, Write};
-use std::net::{IpAddr, SocketAddr, TcpStream};
+use std::io::Read;
+use std::io::Write;
+use std::net::IpAddr;
+use std::net::SocketAddr;
+use std::net::TcpStream;
 use std::time::Duration;
 
 use saba_core::error::Error;
-use saba_core::http::{HttpClient, HttpResponse};
+use saba_core::http::HttpClient;
+use saba_core::http::HttpResponse;
 use saba_core::url::Url;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
