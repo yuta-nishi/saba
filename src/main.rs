@@ -9,7 +9,7 @@ use http_client::StdHttpClient;
 
 fn main() -> ExitCode {
     let Some(arg) = std::env::args().nth(1) else {
-        eprintln!("usage: saba <url>");
+        println!("usage: saba <url>");
         return ExitCode::from(2);
     };
     let url = match arg.parse::<Url>() {
