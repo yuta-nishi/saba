@@ -1,0 +1,4 @@
+# Wasabi apps are static non-PIE ELF binaries built for the Linux ABI.
+[target.x86_64-unknown-linux-musl]
+linker = "rust-lld"
+rustflags = [ "-C", "link-arg=-no-pie" ]
