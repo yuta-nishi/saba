@@ -1,6 +1,7 @@
 use std::process::ExitCode;
 
-use saba_core::http::{HttpClient, HttpResponse};
+use saba_core::http::HttpClient;
+use saba_core::http::HttpResponse;
 use saba_core::url::Url;
 
 mod http_client;

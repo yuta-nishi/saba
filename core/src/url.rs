@@ -1,4 +1,5 @@
-use alloc::string::{String, ToString};
+use alloc::string::String;
+use alloc::string::ToString;
 use core::fmt;
 use core::str::FromStr;
 
