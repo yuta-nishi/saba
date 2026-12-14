@@ -1,0 +1,5 @@
+[toolchain]
+channel = "1.100.1"
+components = [ "rustfmt", "rust-src" ]
+targets = [ "x86_64-unknown-linux-gnu" ]
+profile = "default"
