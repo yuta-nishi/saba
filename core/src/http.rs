@@ -1,4 +1,5 @@
 use crate::error::Error;
+use crate::url::Url;
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -77,6 +78,14 @@ impl StatusLine {
 }
 
 /// A parsed HTTP response.
+/// Fetches a resource over HTTP.
+///
+/// The implementation lives outside `saba_core` so that the core stays free of
+/// OS I/O.
+pub trait HttpClient {
+    fn get(&self, url: &Url) -> Result<HttpResponse, Error>;
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HttpResponse {
     status: StatusLine,

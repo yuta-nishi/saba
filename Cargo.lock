@@ -3,5 +3,12 @@
 version = 4
 
 [[package]]
+name = "saba"
+version = "0.1.0"
+dependencies = [
+ "saba_core",
+]
+
+[[package]]
 name = "saba_core"
 version = "0.1.0"
