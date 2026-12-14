@@ -8,7 +8,7 @@ Each chapter is implemented on its own branch and merged into `main` through a p
 
 The browser core and the OS-side runtime (ELF loader, syscalls, framebuffer mapping) are kept in separate repositories.
 
-```
+```text
 .
 ├── src/     # saba: the application (std), entry point and I/O implementations
 └── core/    # saba_core: browser core logic (no_std + alloc)
