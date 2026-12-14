@@ -8,7 +8,7 @@ Each chapter is implemented on its own branch and merged into `main` through a p
 
 The browser core and the runtime environment on Wasabi OS (the `noli` dependency and build steps) are kept in separate repositories. This repository is a Cargo workspace that only contains the browser core.
 
-```
+```text
 .
 └── core/    # saba_core: browser core logic (no_std)
 ```
