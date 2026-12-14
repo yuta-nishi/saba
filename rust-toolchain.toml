@@ -1,4 +1,5 @@
 [toolchain]
 channel = "1.100.1"
 components = ["rustfmt"]
+targets = ["x86_64-unknown-linux-musl"]
 profile = "default"
