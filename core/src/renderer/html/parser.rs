@@ -94,17 +94,13 @@ impl HtmlParser {
             HtmlToken::Char(c) if c.is_ascii_whitespace() => None,
             HtmlToken::StartTag {
                 tag, attributes, ..
-            } if tag == "html" => {
+            } if matches!(ElementKind::from_name(tag), Some(ElementKind::Html)) => {
                 let attributes = attributes.clone();
                 self.insert_element("html", attributes);
                 self.mode = InsertionMode::BeforeHead;
                 None
             }
-            HtmlToken::EndTag { tag }
-                if !matches!(tag.as_str(), "head" | "body" | "html" | "br") =>
-            {
-                None
-            }
+            HtmlToken::EndTag { tag } if !is_head_scope_end_tag(tag) => None,
             _ => {
                 self.insert_element("html", Vec::new());
                 self.mode = InsertionMode::BeforeHead;
@@ -118,17 +114,13 @@ impl HtmlParser {
             HtmlToken::Char(c) if c.is_ascii_whitespace() => None,
             HtmlToken::StartTag {
                 tag, attributes, ..
-            } if tag == "head" => {
+            } if matches!(ElementKind::from_name(tag), Some(ElementKind::Head)) => {
                 let attributes = attributes.clone();
                 self.insert_element("head", attributes);
                 self.mode = InsertionMode::InHead;
                 None
             }
-            HtmlToken::EndTag { tag }
-                if !matches!(tag.as_str(), "head" | "body" | "html" | "br") =>
-            {
-                None
-            }
+            HtmlToken::EndTag { tag } if !is_head_scope_end_tag(tag) => None,
             _ => {
                 self.insert_element("head", Vec::new());
                 self.mode = InsertionMode::InHead;
@@ -146,35 +138,43 @@ impl HtmlParser {
             }
             HtmlToken::StartTag {
                 tag, attributes, ..
-            } if tag == "style" || tag == "script" => {
-                let tag = tag.clone();
-                let attributes = attributes.clone();
-                self.insert_element(&tag, attributes);
-                self.original_mode = self.mode;
-                self.mode = InsertionMode::Text;
-                None
-            }
-            HtmlToken::StartTag { tag, .. } if tag == "head" => None,
-            HtmlToken::StartTag { tag, .. }
-                if tag == "body" || ElementKind::from_name(tag).is_some() =>
-            {
-                self.pop_until(ElementKind::Head);
-                self.mode = InsertionMode::AfterHead;
-                Some(token)
-            }
-            // Tags such as <meta> and <title> are not supported yet.
-            HtmlToken::StartTag { .. } => None,
-            HtmlToken::EndTag { tag } if tag == "head" => {
-                self.pop_until(ElementKind::Head);
-                self.mode = InsertionMode::AfterHead;
-                None
-            }
-            HtmlToken::EndTag { tag } if tag == "body" || tag == "html" || tag == "br" => {
-                self.pop_until(ElementKind::Head);
-                self.mode = InsertionMode::AfterHead;
-                Some(token)
-            }
-            HtmlToken::EndTag { .. } => None,
+            } => match ElementKind::from_name(tag) {
+                Some(ElementKind::Style | ElementKind::Script) => {
+                    let tag = tag.clone();
+                    let attributes = attributes.clone();
+                    self.insert_element(&tag, attributes);
+                    self.original_mode = self.mode;
+                    self.mode = InsertionMode::Text;
+                    None
+                }
+                Some(ElementKind::Head) => None,
+                Some(_) => {
+                    self.pop_until(ElementKind::Head);
+                    self.mode = InsertionMode::AfterHead;
+                    Some(token)
+                }
+                // Tags such as <meta> and <title> are not supported yet.
+                None => None,
+            },
+            HtmlToken::EndTag { tag } => match ElementKind::from_name(tag) {
+                Some(ElementKind::Head) => {
+                    self.pop_until(ElementKind::Head);
+                    self.mode = InsertionMode::AfterHead;
+                    None
+                }
+                Some(ElementKind::Body | ElementKind::Html) => {
+                    self.pop_until(ElementKind::Head);
+                    self.mode = InsertionMode::AfterHead;
+                    Some(token)
+                }
+                Some(_) => None,
+                None if tag == "br" => {
+                    self.pop_until(ElementKind::Head);
+                    self.mode = InsertionMode::AfterHead;
+                    Some(token)
+                }
+                None => None,
+            },
             HtmlToken::Char(_) => {
                 self.pop_until(ElementKind::Head);
                 self.mode = InsertionMode::AfterHead;
@@ -190,16 +190,23 @@ impl HtmlParser {
                 self.insert_character(c);
                 None
             }
-            HtmlToken::StartTag { tag, .. } if tag == "head" => None,
             HtmlToken::StartTag {
                 tag, attributes, ..
-            } if tag == "body" => {
-                let attributes = attributes.clone();
-                self.insert_element("body", attributes);
-                self.mode = InsertionMode::InBody;
-                None
-            }
-            HtmlToken::EndTag { tag } if !matches!(tag.as_str(), "body" | "html" | "br") => None,
+            } => match ElementKind::from_name(tag) {
+                Some(ElementKind::Head) => None,
+                Some(ElementKind::Body) => {
+                    let attributes = attributes.clone();
+                    self.insert_element("body", attributes);
+                    self.mode = InsertionMode::InBody;
+                    None
+                }
+                _ => {
+                    self.insert_element("body", Vec::new());
+                    self.mode = InsertionMode::InBody;
+                    Some(token)
+                }
+            },
+            HtmlToken::EndTag { tag } if !is_head_scope_end_tag(tag) => None,
             _ => {
                 self.insert_element("body", Vec::new());
                 self.mode = InsertionMode::InBody;
@@ -217,53 +224,48 @@ impl HtmlParser {
             }
             HtmlToken::StartTag {
                 tag, attributes, ..
-            } => {
-                let tag = tag.clone();
-                let attributes = attributes.clone();
-                match tag.as_str() {
-                    "html" | "head" | "body" => None,
-                    "style" | "script" => {
-                        self.insert_element(&tag, attributes);
-                        self.original_mode = self.mode;
-                        self.mode = InsertionMode::Text;
-                        None
-                    }
-                    _ if ElementKind::from_name(&tag).is_some() => {
-                        self.insert_element(&tag, attributes);
-                        None
-                    }
-                    _ => None,
+            } => match ElementKind::from_name(tag) {
+                Some(ElementKind::Html | ElementKind::Head | ElementKind::Body) | None => None,
+                Some(ElementKind::Style | ElementKind::Script) => {
+                    let tag = tag.clone();
+                    let attributes = attributes.clone();
+                    self.insert_element(&tag, attributes);
+                    self.original_mode = self.mode;
+                    self.mode = InsertionMode::Text;
+                    None
                 }
-            }
-            HtmlToken::EndTag { tag } => {
-                let tag = tag.clone();
-                match tag.as_str() {
-                    "body" => {
-                        if self.contains(ElementKind::Body) {
-                            self.pop_until(ElementKind::Body);
-                            self.mode = InsertionMode::AfterBody;
-                        }
-                        None
+                Some(_) => {
+                    let tag = tag.clone();
+                    let attributes = attributes.clone();
+                    self.insert_element(&tag, attributes);
+                    None
+                }
+            },
+            HtmlToken::EndTag { tag } => match ElementKind::from_name(tag) {
+                Some(ElementKind::Body) => {
+                    if self.contains(ElementKind::Body) {
+                        self.pop_until(ElementKind::Body);
+                        self.mode = InsertionMode::AfterBody;
                     }
-                    "html" => {
-                        if self.contains(ElementKind::Body) {
-                            self.pop_until(ElementKind::Body);
-                            self.mode = InsertionMode::AfterBody;
-                            Some(token)
-                        } else {
-                            None
-                        }
-                    }
-                    _ => {
-                        if let Some(kind) = ElementKind::from_name(&tag)
-                            && self.contains(kind)
-                        {
-                            self.pop_until(kind);
-                        }
+                    None
+                }
+                Some(ElementKind::Html) => {
+                    if self.contains(ElementKind::Body) {
+                        self.pop_until(ElementKind::Body);
+                        self.mode = InsertionMode::AfterBody;
+                        Some(token)
+                    } else {
                         None
                     }
                 }
-            }
+                Some(kind) => {
+                    if self.contains(kind) {
+                        self.pop_until(kind);
+                    }
+                    None
+                }
+                None => None,
+            },
         }
     }
 
@@ -276,9 +278,8 @@ impl HtmlParser {
                 None
             }
             HtmlToken::EndTag { tag } => {
-                let tag = tag.clone();
-                if let Some(kind) = ElementKind::from_name(&tag)
-                    && matches!(kind, ElementKind::Style | ElementKind::Script)
+                if let Some(kind @ (ElementKind::Style | ElementKind::Script)) =
+                    ElementKind::from_name(tag)
                     && self.contains(kind)
                 {
                     self.pop_until(kind);
@@ -293,7 +294,9 @@ impl HtmlParser {
     fn after_body(&mut self, token: HtmlToken) -> Option<HtmlToken> {
         match &token {
             HtmlToken::Char(_) => None,
-            HtmlToken::EndTag { tag } if tag == "html" => {
+            HtmlToken::EndTag { tag }
+                if matches!(ElementKind::from_name(tag), Some(ElementKind::Html)) =>
+            {
                 self.mode = InsertionMode::AfterAfterBody;
                 None
             }
@@ -361,6 +364,15 @@ impl HtmlParser {
         let node = Rc::new(RefCell::new(Node::new(NodeKind::Text(String::from(c)))));
         Node::append_child(&current, node);
     }
+}
+
+/// End tags that the head-related insertion modes handle as "anything else".
+/// https://html.spec.whatwg.org/multipage/parsing.html#parsing-main-beforehtml
+fn is_head_scope_end_tag(tag: &str) -> bool {
+    matches!(
+        ElementKind::from_name(tag),
+        Some(ElementKind::Html | ElementKind::Head | ElementKind::Body)
+    ) || tag == "br"
 }
 
 #[cfg(test)]
