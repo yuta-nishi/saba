@@ -1,7 +1,7 @@
 use std::process::ExitCode;
 
+use saba_core::browser::Browser;
 use saba_core::http::HttpClient;
-use saba_core::http::HttpResponse;
 use saba_core::url::Url;
 
 mod http_client;
@@ -20,28 +20,20 @@ fn main() -> ExitCode {
         }
     };
 
-    match StdHttpClient::new().get(&url) {
-        Ok(res) => {
-            print_response(&res);
-            ExitCode::SUCCESS
-        }
+    let response = match StdHttpClient::new().get(&url) {
+        Ok(response) => response,
         Err(e) => {
             eprintln!("error: {e}");
-            ExitCode::from(1)
+            return ExitCode::from(1);
         }
-    }
-}
+    };
 
-fn print_response(res: &HttpResponse) {
-    println!(
-        "{} {} {}",
-        res.version().as_str(),
-        res.status_code(),
-        res.reason()
-    );
-    for header in res.headers() {
-        println!("{}: {}", header.name(), header.value());
+    let browser = Browser::new();
+    let page = browser.borrow().current_page();
+    page.borrow_mut().receive_response(&response);
+    if let Some(dom) = page.borrow().dom_string() {
+        println!("{dom}");
     }
-    println!();
-    print!("{}", res.body());
+
+    ExitCode::SUCCESS
 }
