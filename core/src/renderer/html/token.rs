@@ -1,4 +1,5 @@
 use crate::renderer::html::attribute::Attribute;
+use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -36,7 +37,6 @@ enum State {
     ScriptDataLessThanSign,
     ScriptDataEndTagOpen,
     ScriptDataEndTagName,
-    TemporaryBuffer,
 }
 
 /// Builds the tag that is currently being tokenized.
@@ -77,15 +77,18 @@ impl TagBuilder {
         self.name.push(c);
     }
 
-    fn push_attribute_char(&mut self, c: char, is_name: bool) {
-        let Some(attribute) = self.attributes.last_mut() else {
-            return;
-        };
-        if is_name {
-            attribute.push_name(c);
-        } else {
-            attribute.push_value(c);
-        }
+    fn push_attribute_name(&mut self, c: char) {
+        self.attributes
+            .last_mut()
+            .expect("no attribute has been started")
+            .push_name(c);
+    }
+
+    fn push_attribute_value(&mut self, c: char) {
+        self.attributes
+            .last_mut()
+            .expect("no attribute has been started")
+            .push_value(c);
     }
 }
 
@@ -100,6 +103,9 @@ pub struct HtmlTokenizer {
     reconsume: bool,
     current: Option<TagBuilder>,
     buf: String,
+    /// Characters to emit before reading more input, such as the `<` and `/`
+    /// of a failed end tag.
+    pending: VecDeque<char>,
 }
 
 impl HtmlTokenizer {
@@ -111,6 +117,7 @@ impl HtmlTokenizer {
             reconsume: false,
             current: None,
             buf: String::new(),
+            pending: VecDeque::new(),
         }
     }
 
@@ -133,39 +140,44 @@ impl HtmlTokenizer {
         self.current = Some(TagBuilder::new(is_end_tag));
     }
 
-    fn emit_current(&mut self) -> Option<HtmlToken> {
-        self.current.take().map(TagBuilder::into_token)
+    fn tag(&mut self) -> &mut TagBuilder {
+        self.current.as_mut().expect("no tag is being tokenized")
+    }
+
+    fn finish_tag(&mut self) -> HtmlToken {
+        self.current
+            .take()
+            .expect("no tag is being tokenized")
+            .into_token()
     }
 
     fn start_attribute(&mut self) {
-        if let Some(tag) = self.current.as_mut() {
-            tag.start_attribute();
-        }
+        self.tag().start_attribute();
     }
 
     fn append_tag_name(&mut self, c: char) {
-        if let Some(tag) = self.current.as_mut() {
-            tag.push_name(c);
-        }
+        self.tag().push_name(c);
     }
 
-    fn append_attribute(&mut self, c: char, is_name: bool) {
-        if let Some(tag) = self.current.as_mut() {
-            tag.push_attribute_char(c, is_name);
-        }
+    fn append_attribute_name(&mut self, c: char) {
+        self.tag().push_attribute_name(c);
     }
 
-    /// Emits the current start tag and returns to the data state. A `<script>`
+    fn append_attribute_value(&mut self, c: char) {
+        self.tag().push_attribute_value(c);
+    }
+
+    /// Emits the tag in progress and returns to the data state. A `<script>`
     /// start tag switches to script data so that its contents are not parsed as
     /// tags.
-    fn emit_start_tag(&mut self) -> Option<HtmlToken> {
-        let token = self.emit_current();
+    fn emit_tag(&mut self) -> HtmlToken {
+        let token = self.finish_tag();
         self.state = match &token {
-            Some(HtmlToken::StartTag {
+            HtmlToken::StartTag {
                 tag,
                 self_closing: false,
                 ..
-            }) if tag == "script" => State::ScriptData,
+            } if tag == "script" => State::ScriptData,
             _ => State::Data,
         };
         token
@@ -177,17 +189,8 @@ impl Iterator for HtmlTokenizer {
 
     fn next(&mut self) -> Option<Self::Item> {
         loop {
-            if self.state == State::TemporaryBuffer {
-                match self.buf.chars().next() {
-                    Some(c) => {
-                        self.buf.remove(0);
-                        return Some(HtmlToken::Char(c));
-                    }
-                    None => {
-                        self.state = State::ScriptData;
-                        continue;
-                    }
-                }
+            if let Some(c) = self.pending.pop_front() {
+                return Some(HtmlToken::Char(c));
             }
 
             let Some(c) = self.consume() else {
@@ -225,9 +228,11 @@ impl Iterator for HtmlTokenizer {
                         self.start_tag(true);
                         continue;
                     }
+                    // Parse error: emit `<` and `/`, then reconsumes in data.
+                    self.pending.push_back('<');
+                    self.pending.push_back('/');
                     self.reconsume = true;
                     self.state = State::Data;
-                    return Some(HtmlToken::Char('<'));
                 }
                 State::TagName => {
                     if c.is_ascii_whitespace() {
@@ -239,7 +244,7 @@ impl Iterator for HtmlTokenizer {
                         continue;
                     }
                     if c == '>' {
-                        return self.emit_start_tag();
+                        return Some(self.emit_tag());
                     }
                     self.append_tag_name(c.to_ascii_lowercase());
                 }
@@ -250,6 +255,13 @@ impl Iterator for HtmlTokenizer {
                     if c == '/' || c == '>' {
                         self.reconsume = true;
                         self.state = State::AfterAttributeName;
+                        continue;
+                    }
+                    if c == '=' {
+                        // Parse error: `=` starts the attribute's name.
+                        self.start_attribute();
+                        self.append_attribute_name('=');
+                        self.state = State::AttributeName;
                         continue;
                     }
                     self.reconsume = true;
@@ -266,7 +278,7 @@ impl Iterator for HtmlTokenizer {
                         self.state = State::BeforeAttributeValue;
                         continue;
                     }
-                    self.append_attribute(c.to_ascii_lowercase(), true);
+                    self.append_attribute_name(c.to_ascii_lowercase());
                 }
                 State::AfterAttributeName => {
                     if c.is_ascii_whitespace() {
@@ -281,7 +293,7 @@ impl Iterator for HtmlTokenizer {
                         continue;
                     }
                     if c == '>' {
-                        return self.emit_start_tag();
+                        return Some(self.emit_tag());
                     }
                     self.reconsume = true;
                     self.state = State::AttributeName;
@@ -307,14 +319,14 @@ impl Iterator for HtmlTokenizer {
                         self.state = State::AfterAttributeValueQuoted;
                         continue;
                     }
-                    self.append_attribute(c, false);
+                    self.append_attribute_value(c);
                 }
                 State::AttributeValueSingleQuoted => {
                     if c == '\'' {
                         self.state = State::AfterAttributeValueQuoted;
                         continue;
                     }
-                    self.append_attribute(c, false);
+                    self.append_attribute_value(c);
                 }
                 State::AttributeValueUnquoted => {
                     if c.is_ascii_whitespace() {
@@ -322,9 +334,9 @@ impl Iterator for HtmlTokenizer {
                         continue;
                     }
                     if c == '>' {
-                        return self.emit_start_tag();
+                        return Some(self.emit_tag());
                     }
-                    self.append_attribute(c, false);
+                    self.append_attribute_value(c);
                 }
                 State::AfterAttributeValueQuoted => {
                     if c.is_ascii_whitespace() {
@@ -336,17 +348,15 @@ impl Iterator for HtmlTokenizer {
                         continue;
                     }
                     if c == '>' {
-                        return self.emit_start_tag();
+                        return Some(self.emit_tag());
                     }
                     self.reconsume = true;
                     self.state = State::BeforeAttributeName;
                 }
                 State::SelfClosingStartTag => {
                     if c == '>' {
-                        if let Some(tag) = self.current.as_mut() {
-                            tag.self_closing = true;
-                        }
-                        return self.emit_start_tag();
+                        self.tag().self_closing = true;
+                        return Some(self.emit_tag());
                     }
                     // Not a self-closing tag: ignore the slash and go on.
                     self.state = State::BeforeAttributeName;
@@ -375,31 +385,31 @@ impl Iterator for HtmlTokenizer {
                         self.start_tag(true);
                         continue;
                     }
+                    // Parse error: emit `<` and `/`, then reconsumes in script
+                    // data.
+                    self.pending.push_back('<');
+                    self.pending.push_back('/');
                     self.reconsume = true;
                     self.state = State::ScriptData;
-                    return Some(HtmlToken::Char('<'));
                 }
                 State::ScriptDataEndTagName => {
-                    if c == '>' && self.buf == "script" {
-                        self.state = State::Data;
-                        return self.emit_current();
+                    if c == '>' && self.buf.eq_ignore_ascii_case("script") {
+                        return Some(self.emit_tag());
                     }
                     if c.is_ascii_alphabetic() {
                         self.buf.push(c);
                         self.append_tag_name(c.to_ascii_lowercase());
                         continue;
                     }
-                    // Not the matching end tag: emit what was read as text.
-                    let mut text = String::from("</");
-                    text.push_str(&self.buf);
-                    text.push(c);
-                    self.buf = text;
+                    // Not the matching end tag: emit `</name` and the current
+                    // character as text.
+                    self.pending.push_back('<');
+                    self.pending.push_back('/');
+                    self.pending.extend(self.buf.chars());
+                    self.pending.push_back(c);
+                    self.buf.clear();
                     self.current = None;
-                    self.state = State::TemporaryBuffer;
-                }
-                State::TemporaryBuffer => {
-                    // Drained at the top of `next`.
-                    continue;
+                    self.state = State::ScriptData;
                 }
             }
         }
@@ -425,6 +435,10 @@ mod tests {
             attribute.push_value(c);
         }
         attribute
+    }
+
+    fn chars(text: &str) -> Vec<HtmlToken> {
+        text.chars().map(HtmlToken::Char).collect()
     }
 
     #[test]
@@ -467,6 +481,30 @@ mod tests {
     }
 
     #[test]
+    fn attribute_without_value() {
+        assert_eq!(
+            tokens("<p disabled>"),
+            vec![HtmlToken::StartTag {
+                tag: "p".to_string(),
+                self_closing: false,
+                attributes: vec![attr("disabled", "")],
+            }]
+        );
+    }
+
+    #[test]
+    fn unexpected_equals_sign_starts_an_attribute_name() {
+        assert_eq!(
+            tokens("<p =x>"),
+            vec![HtmlToken::StartTag {
+                tag: "p".to_string(),
+                self_closing: false,
+                attributes: vec![attr("=x", "")],
+            }]
+        );
+    }
+
+    #[test]
     fn self_closing_tag() {
         assert_eq!(
             tokens("<img />"),
@@ -504,6 +542,18 @@ mod tests {
     }
 
     #[test]
+    fn stray_end_tag_open_emits_lt_slash_and_the_character() {
+        assert_eq!(
+            tokens("</>"),
+            vec![
+                HtmlToken::Char('<'),
+                HtmlToken::Char('/'),
+                HtmlToken::Char('>'),
+            ]
+        );
+    }
+
+    #[test]
     fn script_contents_are_script_data() {
         assert_eq!(
             tokens("<script>js code;</script>"),
@@ -529,23 +579,46 @@ mod tests {
     }
 
     #[test]
+    fn script_end_tag_name_is_case_insensitive() {
+        let mut expected = vec![HtmlToken::StartTag {
+            tag: "script".to_string(),
+            self_closing: false,
+            attributes: vec![],
+        }];
+        expected.extend(chars("x"));
+        expected.push(HtmlToken::EndTag {
+            tag: "script".to_string(),
+        });
+        expected.extend(chars("y"));
+        assert_eq!(tokens("<script>x</SCRIPT>y"), expected);
+    }
+
+    #[test]
     fn script_data_keeps_less_than_and_other_end_tags() {
-        let html = "<script>if (a < b) { }</style></script>";
-        let tokens = tokens(html);
-        let text: String = tokens
-            .iter()
-            .filter_map(|t| match t {
-                HtmlToken::Char(c) => Some(*c),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(text, "if (a < b) { }</style>");
-        assert_eq!(
-            tokens.last(),
-            Some(&HtmlToken::EndTag {
-                tag: "script".to_string(),
-            })
-        );
+        let mut expected = vec![HtmlToken::StartTag {
+            tag: "script".to_string(),
+            self_closing: false,
+            attributes: vec![],
+        }];
+        expected.extend(chars("if (a < b) { }</style>"));
+        expected.push(HtmlToken::EndTag {
+            tag: "script".to_string(),
+        });
+        assert_eq!(tokens("<script>if (a < b) { }</style></script>"), expected);
+    }
+
+    #[test]
+    fn script_data_keeps_a_stray_end_tag_open() {
+        let mut expected = vec![HtmlToken::StartTag {
+            tag: "script".to_string(),
+            self_closing: false,
+            attributes: vec![],
+        }];
+        expected.extend(chars("a</>b"));
+        expected.push(HtmlToken::EndTag {
+            tag: "script".to_string(),
+        });
+        assert_eq!(tokens("<script>a</>b</script>"), expected);
     }
 
     #[test]
