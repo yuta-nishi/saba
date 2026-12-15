@@ -167,13 +167,7 @@ impl HtmlParser {
                     self.mode = InsertionMode::AfterHead;
                     Some(token)
                 }
-                Some(_) => None,
-                None if tag == "br" => {
-                    self.pop_until(ElementKind::Head);
-                    self.mode = InsertionMode::AfterHead;
-                    Some(token)
-                }
-                None => None,
+                Some(_) | None => None,
             },
             HtmlToken::Char(_) => {
                 self.pop_until(ElementKind::Head);
@@ -367,12 +361,14 @@ impl HtmlParser {
 }
 
 /// End tags that the head-related insertion modes handle as "anything else".
+/// The spec also lists `br`, but br is not a supported element, so its end tag
+/// is ignored like any other unsupported end tag.
 /// https://html.spec.whatwg.org/multipage/parsing.html#parsing-main-beforehtml
 fn is_head_scope_end_tag(tag: &str) -> bool {
     matches!(
         ElementKind::from_name(tag),
         Some(ElementKind::Html | ElementKind::Head | ElementKind::Body)
-    ) || tag == "br"
+    )
 }
 
 #[cfg(test)]
