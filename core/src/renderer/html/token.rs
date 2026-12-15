@@ -40,6 +40,7 @@ enum State {
 }
 
 /// Builds the tag that is currently being tokenized.
+#[derive(Debug, Clone)]
 struct TagBuilder {
     is_end_tag: bool,
     name: String,
@@ -96,6 +97,7 @@ impl TagBuilder {
 ///
 /// Malformed input never panics: an unfinished tag is dropped and iteration
 /// ends.
+#[derive(Debug, Clone)]
 pub struct HtmlTokenizer {
     state: State,
     input: Vec<char>,
