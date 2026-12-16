@@ -6,7 +6,9 @@ use alloc::vec::Vec;
 /// https://www.w3.org/TR/css-syntax-3/#tokenization
 #[derive(Debug, Clone, PartialEq)]
 pub enum CssToken {
-    /// A `#id` token; the value does not include the `#`.
+    /// https://www.w3.org/TR/css-syntax-3/#typedef-hash-token
+    ///
+    /// The value does not include the `#`.
     HashToken(String),
     /// https://www.w3.org/TR/css-syntax-3/#typedef-delim-token
     Delim(char),
