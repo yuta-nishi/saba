@@ -42,6 +42,7 @@ fn is_name_char(c: char) -> bool {
 /// Only the tokens the browser needs are produced. Characters without a
 /// dedicated token become `Delim`, and unterminated strings or comments end at
 /// end of input instead of panicking.
+#[derive(Debug, Clone)]
 pub struct CssTokenizer {
     pos: usize,
     input: Vec<char>,
