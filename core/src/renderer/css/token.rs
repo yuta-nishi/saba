@@ -7,8 +7,6 @@ use alloc::vec::Vec;
 #[derive(Debug, Clone, PartialEq)]
 pub enum CssToken {
     /// https://www.w3.org/TR/css-syntax-3/#typedef-hash-token
-    ///
-    /// The value does not include the `#`.
     HashToken(String),
     /// https://www.w3.org/TR/css-syntax-3/#typedef-delim-token
     Delim(char),
