@@ -535,6 +535,19 @@ mod tests {
     }
 
     #[test]
+    fn defaulting_does_not_inherit_background_color() {
+        let parent_node = element_node("body", vec![]);
+        let mut parent_style = ComputedStyle::new();
+        parent_style.set_background_color(Color::from_name("red").expect("red"));
+        parent_style.defaulting(&parent_node, None);
+
+        let child_node = element_node("p", vec![]);
+        let mut child_style = ComputedStyle::new();
+        child_style.defaulting(&child_node, Some(&parent_style));
+        assert_eq!(child_style.background_color(), Color::white());
+    }
+
+    #[test]
     fn split_text_wraps_at_spaces_and_falls_back_to_hard_breaks() {
         assert_eq!(
             split_text("hello world", 8),
