@@ -4,6 +4,8 @@ use crate::renderer::css::cssom::CssParser;
 use crate::renderer::css::cssom::StyleSheet;
 use crate::renderer::css::token::CssTokenizer;
 use crate::renderer::dom::api::get_style_content;
+use crate::renderer::dom::node::ElementKind;
+use crate::renderer::dom::node::NodeKind;
 use crate::renderer::dom::node::Window;
 use crate::renderer::html::parser::HtmlParser;
 use crate::renderer::html::token::HtmlTokenizer;
@@ -64,6 +66,20 @@ impl Page {
         }
     }
 
+    /// Returns the `href` of a link at `position`, if the clicked node is
+    /// inside an `<a>` element.
+    pub fn clicked(&self, position: (i64, i64)) -> Option<String> {
+        let view = self.layout_view.as_ref()?;
+        let node = view.find_node_by_position(position)?;
+        let parent = node.borrow().parent().upgrade()?;
+        match parent.borrow().node_kind() {
+            NodeKind::Element(element) if element.kind() == ElementKind::A => {
+                element.get_attribute("href").map(String::from)
+            }
+            _ => None,
+        }
+    }
+
     pub fn display_items(&self) -> Vec<DisplayItem> {
         self.display_items.clone()
     }
@@ -72,5 +88,31 @@ impl Page {
     pub fn dom_string(&self) -> Option<String> {
         let frame = self.frame.as_ref()?;
         Some(convert_dom_to_string(&Some(frame.borrow().document())))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::format;
+    use alloc::string::ToString;
+
+    fn page_with(html: &str) -> Page {
+        let response = HttpResponse::parse(&format!("HTTP/1.1 200 OK\r\n\r\n{html}"))
+            .expect("failed to parse response");
+        let mut page = Page::new();
+        page.receive_response(&response);
+        page
+    }
+
+    #[test]
+    fn clicked_returns_the_href_of_a_link() {
+        let page =
+            page_with("<html><body><p><a href=\"http://example.com/\">link</a></p></body></html>");
+        assert_eq!(
+            page.clicked((0, 0)),
+            Some("http://example.com/".to_string())
+        );
+        assert_eq!(page.clicked((1000, 1000)), None);
     }
 }
