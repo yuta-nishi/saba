@@ -195,6 +195,13 @@ impl Element {
         &self.attributes
     }
 
+    pub fn get_attribute(&self, name: &str) -> Option<&str> {
+        self.attributes
+            .iter()
+            .find(|attr| attr.name() == name)
+            .map(Attribute::value)
+    }
+
     pub fn is_block_element(&self) -> bool {
         self.kind.is_block()
     }

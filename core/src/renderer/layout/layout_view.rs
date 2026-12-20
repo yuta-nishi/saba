@@ -62,6 +62,41 @@ impl LayoutView {
         tree
     }
 
+    /// Finds the innermost layout object whose box contains `position`.
+    pub fn find_node_by_position(&self, position: (i64, i64)) -> Option<Rc<RefCell<LayoutObject>>> {
+        Self::find_node_by_position_internal(&self.root, position)
+    }
+
+    fn find_node_by_position_internal(
+        node: &Option<Rc<RefCell<LayoutObject>>>,
+        position: (i64, i64),
+    ) -> Option<Rc<RefCell<LayoutObject>>> {
+        let n = node.as_ref()?;
+
+        // Children first so that a nested element wins over its parent.
+        let first_child = n.borrow().first_child();
+        if let Some(found) = Self::find_node_by_position_internal(&first_child, position) {
+            return Some(found);
+        }
+
+        let next_sibling = n.borrow().next_sibling();
+        if let Some(found) = Self::find_node_by_position_internal(&next_sibling, position) {
+            return Some(found);
+        }
+
+        let point = n.borrow().point();
+        let size = n.borrow().size();
+        let inside = point.x() <= position.0
+            && position.0 < point.x() + size.width()
+            && point.y() <= position.1
+            && position.1 < point.y() + size.height();
+        if inside {
+            return Some(n.clone());
+        }
+
+        None
+    }
+
     fn calculate_node_size(node: &Option<Rc<RefCell<LayoutObject>>>, parent_size: LayoutSize) {
         let Some(n) = node else {
             return;
@@ -271,5 +306,32 @@ mod tests {
         let first_height = first_p.borrow().size().height();
         assert!(first_height > 0);
         assert_eq!(second_p.borrow().point().y(), first_height);
+    }
+
+    #[test]
+    fn find_node_by_position_returns_the_innermost_node() {
+        let html =
+            "<html><head></head><body><p><a href=\"x\">link</a></p><p>other</p></body></html>";
+        let layout_view = create_layout_view(html);
+        // Inside the link's text.
+        let found = layout_view
+            .find_node_by_position((0, 0))
+            .expect("no node at the link");
+        assert_eq!(
+            found.borrow().node_kind(),
+            NodeKind::Text("link".to_string())
+        );
+
+        // Right of the link's text (0..32) is outside it, but inside the first p.
+        let found = layout_view
+            .find_node_by_position((100, 0))
+            .expect("no node at the paragraph");
+        assert_eq!(
+            found.borrow().node_kind(),
+            NodeKind::Element(Element::new("p", vec![]).expect("p"))
+        );
+
+        // Outside everything.
+        assert!(layout_view.find_node_by_position((1000, 1000)).is_none());
     }
 }
