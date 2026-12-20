@@ -194,6 +194,10 @@ impl Element {
     pub fn attributes(&self) -> &[Attribute] {
         &self.attributes
     }
+
+    pub fn is_block_element(&self) -> bool {
+        self.kind.is_block()
+    }
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -231,6 +235,11 @@ impl ElementKind {
             "a" => Some(Self::A),
             _ => None,
         }
+    }
+
+    /// Elements that start a new line in the layout.
+    pub fn is_block(self) -> bool {
+        matches!(self, Self::Body | Self::H1 | Self::H2 | Self::P)
     }
 
     pub fn name(self) -> &'static str {
