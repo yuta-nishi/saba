@@ -28,10 +28,9 @@ impl ComputedStyle {
     /// Fills in unspecified properties: inheritable ones from the parent
     /// style, the rest with their initial value for `node`.
     pub fn defaulting(&mut self, node: &Rc<RefCell<Node>>, parent_style: Option<&ComputedStyle>) {
+        // Only color, font-size, and text-decoration are inherited. A parent
+        // value equal to its initial value needs no copying.
         if let Some(parent) = parent_style {
-            if self.background_color.is_none() && parent.background_color() != Color::white() {
-                self.background_color = Some(parent.background_color());
-            }
             if self.color.is_none() && parent.color() != Color::black() {
                 self.color = Some(parent.color());
             }
